@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.waaagh.battery"
-        minSdk = 31          // Galaxy Z Flip 4 shipped with Android 12
-        targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        minSdk = 33
+        targetSdk = 34       // from 35 on, setInterruptionFilter no longer changes the global Do Not Disturb
+        versionCode = 2
+        versionName = "0.2"
     }
 
     buildTypes {

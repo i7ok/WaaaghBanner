@@ -1,0 +1,124 @@
+package com.waaagh.battery.alarm
+
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextClock
+import com.waaagh.battery.R
+
+/** The ringing alarm. Must not touch BannerController: it can run before the first unlock. */
+open class RingActivity : Activity() {
+    private val close = Runnable { finishAndRemoveTask() }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        RingService.onStop.add(close)
+    }
+
+    /** Back must not hide a ringing alarm. */
+    @Deprecated("Deprecated in Java") override fun onBackPressed() {}
+
+    override fun onStart() {
+        super.onStart()
+        if (!RingService.isRinging()) { finishAndRemoveTask(); return }
+        setContentView(content(Store.find(Store.load(this), RingService.ringingId)?.label.orEmpty()))
+    }
+
+    protected fun snooze() = Ork.button(this, "ЕЩЁ ${RingService.SNOOZE_MIN} МИНУТ, БОСС", Ork.IRON, 23f) { RingService.send(this, "SNOOZE") }
+    protected fun stop() = Ork.button(this, "ЗАТКНИСЬ, ВСТАЛ!", Ork.RED, 23f) { RingService.send(this, "DISMISS") }
+    protected fun clock(sp: Float) = TextClock(this).apply {
+        format24Hour = "HH:mm"; format12Hour = "HH:mm"
+        textSize = sp; setTextColor(Ork.BONE); typeface = Ork.FONT; gravity = Gravity.CENTER
+    }
+
+    /** Grows and shrinks for as long as the alarm rings. */
+    protected fun pulse(v: View) {
+        ObjectAnimator.ofPropertyValuesHolder(v,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, .72f, 1f), PropertyValuesHolder.ofFloat(View.SCALE_Y, .72f, 1f)).apply {
+            duration = 420; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
+        }
+    }
+
+    protected open fun content(label: String): View = Ork.column(this).apply {
+        gravity = Gravity.BOTTOM
+        val p = Ork.dp(context, 18)
+        setPadding(p, p, p, Ork.dp(context, 32))
+        val banner = ImageView(context).apply {
+            setImageResource(R.drawable.waaagh_full)
+            adjustViewBounds = true
+            contentDescription = "WAAAGH!"
+        }
+        addView(banner, Ork.lp(context))
+        pulse(banner)
+        addView(clock(92f), Ork.lp(context, top = 12))
+        addView(Ork.shout(context, label.ifEmpty { SHOUTS.random() }, 24f, Ork.YELLOW).apply { gravity = Gravity.CENTER }, Ork.lp(context, top = 8))
+        addView(snooze().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = 36))
+        addView(stop().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = 14))
+    }
+
+    override fun onDestroy() {
+        RingService.onStop.remove(close)
+        super.onDestroy()
+    }
+
+    private companion object {
+        val SHOUTS = listOf(
+            "ПАДЪЁМ, БОЙЗЫ! ДРАКА САМА СЕБЯ НЕ НАЧНЁТ!",
+            "ХАРЭ ДРЫХНУТЬ! ЮДИШКИ УЖЕ ВСТАЛИ!",
+            "ВСТАВАЙ, А ТО ГРОТЫ ЗАВТРАК СОЖРУТ!",
+            "КТО ВСТАЛ ПЕРВЫЙ, ТОТ И НОБ!",
+            "ОРКИ НЕ ПРОСЫПАЮТ! ОРКИ НАЧИНАЮТ ВАААГХ!",
+        )
+    }
+}
+
+/** The folded phone: nothing but the pulsing WAAAGH!, a tap on it stops the alarm. */
+class CoverRingActivity : RingActivity() {
+    private var shownAt = 0L
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        setTurnScreenOn(true)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (display?.displayId == Display.DEFAULT_DISPLAY) { finishAndRemoveTask(); return }
+        visible = RingService.isRinging()
+        window.decorView.windowInsetsController?.hide(WindowInsets.Type.systemBars())
+        shownAt = SystemClock.uptimeMillis()
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
+        if (!isFinishing) finishAndRemoveTask()      // the service brings it back when the cover lights up
+    }
+
+    override fun content(label: String): View = FrameLayout(this).apply {
+        val p = Ork.dp(context, 8)
+        setPadding(p, p, p, p)
+        contentDescription = "Выключить будильник"
+        // a short guard: the touch that woke the screen must not stop the alarm
+        setOnClickListener { if (SystemClock.uptimeMillis() - shownAt > 350) RingService.send(context, "DISMISS") }
+        val banner = ImageView(context).apply { setImageResource(R.drawable.waaagh_full) }
+        addView(banner, FrameLayout.LayoutParams(-1, -1))
+        pulse(banner)
+    }
+
+    companion object {
+        @Volatile var visible = false
+            private set
+    }
+}

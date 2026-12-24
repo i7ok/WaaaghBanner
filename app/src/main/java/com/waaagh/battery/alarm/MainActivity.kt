@@ -1,0 +1,346 @@
+package com.waaagh.battery.alarm
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import com.waaagh.battery.BannerController
+import com.waaagh.battery.R
+import com.waaagh.battery.core.DisplayState
+import com.waaagh.battery.events.KeepAliveService
+import com.waaagh.battery.ui.BannerView
+import com.waaagh.battery.ui.TestActivity
+import java.io.File
+import java.util.Locale
+import kotlin.concurrent.thread
+
+/** Alarms, sleep mode and settings. Everything you press grows up from the bottom edge. */
+class MainActivity : Activity() {
+    private enum class Tab(val title: String, val icon: Int) {
+        ALARMS("БУДИЛЫ", R.drawable.ui_icon_alarm),
+        SLEEP("ДРЫХ", R.drawable.ui_icon_sleep),
+        SETTINGS("НАСТРОЙКИ", R.drawable.ui_icon_settings),
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { render(); handler.postDelayed(this, 30_000) }
+    }
+    private val bannerListener: (DisplayState) -> Unit = { s ->
+        banner.show(BannerController.renderer.base, BannerController.renderer.renderLetters(s.spec), s)
+    }
+    private lateinit var banner: BannerView
+    private lateinit var title: TextView
+    private lateinit var scroll: ScrollView
+    private lateinit var root: LinearLayout
+    private lateinit var bottom: LinearLayout
+    private lateinit var tabs: LinearLayout
+    private var tab = Tab.ALARMS
+    private var pendingSound: Uri? = null
+    private val prefs get() = Store.prefs(this)
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        BannerController.init(this)
+        KeepAliveService.tryStart(this)
+        val p = Ork.dp(this, 16)
+        val all = Ork.column(this)
+        banner = BannerView(this)
+        all.addView(banner, LinearLayout.LayoutParams(Ork.dp(this, 230), -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = p })
+        title = Ork.shout(this, "", 25f, Ork.YELLOW).apply { gravity = Gravity.CENTER; setPadding(p, Ork.dp(context, 8), p, Ork.dp(context, 8)) }
+        all.addView(title)
+        root = Ork.column(this).apply { gravity = Gravity.BOTTOM; setPadding(p, 0, p, 0) }
+        scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ork.dp(context, 28)); addView(root) }
+        all.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        bottom = Ork.column(this).apply { setPadding(p, 0, p, 0) }
+        all.addView(bottom)
+        all.addView(View(this).apply { background = Checks(context) }, LinearLayout.LayoutParams(-1, Ork.dp(this, 14)).apply { topMargin = Ork.dp(this@MainActivity, 12) })
+        tabs = Ork.row(this).apply { setPadding(p, Ork.dp(context, 8), p, Ork.dp(context, 8)) }
+        all.addView(tabs)
+        setContentView(all)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Scheduler.sync(this)
+        Sleep.sync(this)
+        if (Sleep.active(this)) Sleep.dndOn(this)       // access may have just been granted
+        BannerController.addListener(bannerListener)
+        tick.run()
+        toBottom()
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        BannerController.removeListener(bannerListener)
+        super.onPause()
+    }
+
+    private fun toBottom() { scroll.post { scroll.scrollTo(0, root.height) } }
+
+    // ---- drawing -----------------------------------------------------------
+    private fun render() {
+        root.removeAllViews(); bottom.removeAllViews(); tabs.removeAllViews()
+        for (t in Tab.entries) {
+            val here = t == tab
+            tabs.addView(Ork.key(this, t.title, if (here) Look.GREEN else Look.IRON, 13.5f) { tab = t; render(); toBottom() }.apply {
+                isSelected = here
+                setPadding(0, Ork.dp(context, 8), 0, Ork.dp(context, 8))
+                val icon = context.getDrawable(t.icon)!!.mutate()
+                icon.setBounds(0, 0, Ork.dp(context, 34), Ork.dp(context, 34))
+                icon.alpha = if (here) 255 else 150
+                setCompoundDrawables(null, icon, null, null)
+                maxLines = 1
+                compoundDrawablePadding = Ork.dp(context, 4)
+                if (!here) setTextColor(Ork.DIM)
+            }, Ork.lp(this, 0, 1f, left = if (t == Tab.ALARMS) 0 else 8))
+        }
+        when (tab) {
+            Tab.ALARMS -> alarms()
+            Tab.SLEEP -> sleep()
+            Tab.SETTINGS -> settings()
+        }
+    }
+
+    private fun alarms() {
+        val list = Store.load(this)                      // the soonest first
+        val next = list.firstOrNull()?.nextRing() ?: Long.MAX_VALUE
+        title.text = if (next != Long.MAX_VALUE) "ДО ПАДЪЁМА " + span(next - System.currentTimeMillis()) else "ТИШИНА! БУДИЛ НЕТ!"
+        for (a in list.asReversed()) alarmCard(a)        // so the soonest is under the thumb
+        permissions()
+        bottom.addView(Ork.button(this, "ЕЩЁ БУДИЛУ!", Ork.RED) { edit(null) }, Ork.lp(this, top = 12))
+    }
+
+    private fun sleep() {
+        val active = Sleep.active(this)
+        title.text = if (active) "ДРЫХНЕМ ДО " + Notes.time(Sleep.until(this)) else "БОЙЗЫ НЕ СПЯТ!"
+        val start = Sleep.start(this); val end = Sleep.end(this)
+        val c = Ork.card(this)
+        c.addView(switchRow("ПА РАСПИСАНИЮ", Sleep.enabled(this)) { on ->
+            prefs.edit().putBoolean("sleepOn", on).putLong("skipUntil", 0).commit()
+            Sleep.sync(this); render()
+        })
+        c.addView(Ork.note(this, "В эти часы гроты молчат («Не беспокоить»). Орут тока будилы."), Ork.lp(this, top = 2))
+        c.addView(Ork.row(this).apply {
+            addView(Ork.key(context, "С " + hm(start)) { timeSheet(context, start, emptyList(), null) { setSleep("sleepStart", it) } }, Ork.lp(context, 0, 1f))
+            addView(Ork.key(context, "ДО " + hm(end)) { timeSheet(context, end, emptyList(), null) { setSleep("sleepEnd", it) } }, Ork.lp(context, 0, 1f, left = 8))
+        }, Ork.lp(this, top = 12))
+        c.addView(Ork.days(this, Sleep.days(this)) { setSleep("sleepDays", it) }, Ork.lp(this, top = 10))
+        root.addView(c, Ork.lp(this, top = 12))
+        permissions()
+        if (!getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
+            fix("Босс, дай доступ к «Не беспокоить», а то гроты орут всю ночь!") { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+        bottom.addView(Ork.button(this, if (active) "ХАРЭ ДРЫХНУТЬ!" else "ВСЕМ ДРЫХНУТЬ!", Ork.RED) {
+            if (active) Sleep.stopNow(this) else Sleep.startNow(this)
+            render()
+        }, Ork.lp(this, top = 12))
+    }
+
+    private fun settings() {
+        title.text = "НАСТРОЙКИ МЕКА"
+        val inside = Ork.card(this)
+        inside.addView(Ork.shout(this, "БАННЕР ВАААГХ", 18f))
+        inside.addView(Ork.note(this, "Заряд, виджет, внешний экран и доступы."), Ork.lp(this, top = 2))
+        inside.addView(Ork.key(this, "ПАКАПАЦА В ПОТРОХАХ") { startActivity(Intent(this, TestActivity::class.java)) }, Ork.lp(this, top = 10))
+        root.addView(inside, Ork.lp(this, top = 12))
+
+        val toggles = Ork.card(this)
+        val can = Sleep.canGray(this)
+        toggles.addView(switchRow("ЧЁРНО-БЕЛЫЕ ГЛЯДЕЛКИ", can && Sleep.grayWanted(this), can) { on ->
+            prefs.edit().putBoolean("sleepGray", on).commit()
+            Sleep.gray(this)
+        })
+        toggles.addView(Ork.note(this, if (can) "Пака дрыхнем, экран без цвета." else "Нужно один раз выдать разрешение с компьютера."), Ork.lp(this, top = 2))
+        toggles.addView(View(this).apply { setBackgroundColor(Look.CARD.edge) }, Ork.lp(this, top = 12).apply { height = Ork.dp(this@MainActivity, 1) })
+        toggles.addView(switchRow("ТРЯСУЧКА", prefs.getBoolean("vibrate", true)) { prefs.edit().putBoolean("vibrate", it).commit() }, Ork.lp(this, top = 8))
+        toggles.addView(Ork.note(this, "Вибрация, када орёт будила."), Ork.lp(this, top = 2))
+        root.addView(toggles, Ork.lp(this, top = 12))
+
+        val sound = Ork.card(this)
+        sound.addView(Ork.shout(this, "ОРАЛО", 18f))
+        sound.addView(Ork.note(this, "Мелодия: " + if (Store.soundFile(this).exists()) prefs.getString("soundName", "своя") else "системная"), Ork.lp(this, top = 2))
+        sound.addView(Ork.key(this, "ВЫБРАТЬ ОРАЛО") { pickSound() }, Ork.lp(this, top = 10))
+        val volume = prefs.getInt("volume", 80)
+        fun loud(n: Int) = "ГРОМКОСТЬ ОРА: $n%" + if (n == 100) " — МАЛА ДАКИ НЕ БЫВАЕТ!" else ""
+        val label = Ork.shout(this, loud(volume), 16f)
+        sound.addView(label, Ork.lp(this, top = 14))
+        sound.addView(SeekBar(this).apply {
+            contentDescription = "Громкость будильника"
+            min = 20; max = 100; progress = volume
+            progressTintList = ColorStateList.valueOf(Ork.LIME)
+            thumbTintList = ColorStateList.valueOf(Ork.BONE)
+            minimumHeight = Ork.dp(context, 48)
+            setPadding(Ork.dp(context, 8), 0, Ork.dp(context, 8), 0)     // the line starts where the text does
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, n: Int, user: Boolean) { label.text = loud(n) }
+                override fun onStartTrackingTouch(s: SeekBar) { handler.removeCallbacks(tick) }
+                override fun onStopTrackingTouch(s: SeekBar) {
+                    prefs.edit().putInt("volume", s.progress).commit()
+                    handler.postDelayed(tick, 30_000)
+                }
+            })
+        }, Ork.lp(this, top = 4))
+        root.addView(sound, Ork.lp(this, top = 12))
+    }
+
+    private fun switchRow(name: String, on: Boolean, usable: Boolean = true, changed: (Boolean) -> Unit) = Ork.row(this).apply {
+        addView(Ork.shout(context, name, 18f), Ork.lp(context, 0, 1f))
+        addView(Ork.toggle(context, name, on, changed).apply { isEnabled = usable })
+    }
+
+    private fun alarmCard(a: Alarm) {
+        val c = Ork.card(this)
+        c.setOnClickListener { edit(a) }
+        val on = a.enabled || a.snoozeAt > 0
+        val time = hm(a.hour * 60 + a.minute)
+        c.addView(Ork.row(this).apply {
+            addView(Ork.shout(context, time, 48f, if (on) Ork.BONE else 0xFF85786A.toInt()), Ork.lp(context, 0, 1f))
+            addView(Ork.toggle(context, "Будильник $time", on) { a.enabled = it; put(a) })
+        })
+        c.addView(Ork.note(this, if (a.snoozeAt > 0) "Грот разбудит в " + Notes.time(a.snoozeAt)
+            else Alarm.daysText(a.days) + if (a.label.isEmpty()) "" else " · " + a.label))
+        root.addView(c, Ork.lp(this, top = 12))
+    }
+
+    private fun permissions() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val self = Uri.parse("package:$packageName")
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            fix("Без уведомлений будила не вылезет на экран!") { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST) }
+        if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent())
+            fix("Дай будиле орать поверх блокировки!") { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, self)) }
+        if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+            fix("Экономия батареи усыпит будилу! Запрети!") { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, self)) }
+    }
+
+    private fun fix(why: String, run: () -> Unit) {
+        val c = Ork.card(this)
+        c.addView(Ork.note(this, why).apply { setTextColor(Ork.BONE) })
+        c.addView(Ork.key(this, "РАЗРЕШИТЬ", Look.GREEN) { run() }, Ork.lp(this, top = 10))
+        root.addView(c, Ork.lp(this, top = 12))
+    }
+
+    // ---- changes -----------------------------------------------------------
+    private fun setSleep(key: String, v: Int) {
+        prefs.edit().putInt(key, v).commit()
+        Sleep.sync(this)
+        render()
+    }
+
+    /** Saves a new or changed alarm and books it from scratch. */
+    private fun put(a: Alarm) {
+        val list = Store.load(this)
+        list.removeIf { it.id == a.id }
+        a.at = 0; a.snoozeAt = 0; a.autoSnoozes = 0
+        list.add(a)
+        Store.save(this, list)
+        Scheduler.sync(this)
+        render()
+        toBottom()
+    }
+
+    private fun edit(old: Alarm?) {
+        val a = old ?: Alarm()
+        var days = a.days
+        val label = EditText(this).apply {
+            hint = "Как звать будилу"
+            setSingleLine()
+            setText(a.label)
+            setTextColor(Ork.BONE); setHintTextColor(Ork.DIM)
+            textSize = 17f
+            background = Sheet(context, Look.IRON)
+            setPadding(Ork.dp(context, 14), 0, Ork.dp(context, 14), 0)
+            minHeight = Ork.dp(context, 48)
+        }
+        val delete = old?.let { { Scheduler.remove(this, a.id); render() } }
+        timeSheet(this, a.hour * 60 + a.minute, listOf(label, Ork.days(this, days) { days = it }), delete) { time ->
+            if (a.id == 0) {
+                a.id = prefs.getInt("nextId", 1)
+                prefs.edit().putInt("nextId", a.id + 1).commit()
+            }
+            a.hour = time / 60; a.minute = time % 60; a.days = days
+            a.label = label.text.toString().trim(); a.enabled = true
+            put(a)
+        }
+    }
+
+    // ---- alarm sound -------------------------------------------------------
+    private fun pickSound() {
+        val now = prefs.getString("sound", null)?.let(Uri::parse)
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, now), REQ_SOUND)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code != REQ_SOUND || result != RESULT_OK) return
+        copySound(data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java) ?: return)
+    }
+
+    /** Keeps our own copy: the original may be deleted, or unreadable before the first unlock. */
+    private fun copySound(uri: Uri) {
+        thread {
+            val target = Store.soundFile(this)
+            val part = File(target.path + ".part")
+            val error = try {
+                contentResolver.openInputStream(uri)!!.use { i -> part.outputStream().use { i.copyTo(it) } }
+                check(part.length() > 0 && part.renameTo(target))
+                val name = RingtoneManager.getRingtone(this, uri)?.getTitle(this) ?: "своя"
+                prefs.edit().putString("sound", uri.toString()).putString("soundName", name).commit()
+                null
+            } catch (e: Exception) { Log.w("WAAAGH", "cannot copy sound", e); part.delete(); e }
+            runOnUiThread {
+                val canRead = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (error != null && !canRead) {
+                    pendingSound = uri
+                    requestPermissions(arrayOf(Manifest.permission.READ_MEDIA_AUDIO), REQ_AUDIO)
+                } else if (error != null) Toast.makeText(this, "Орало сломано! Выбери другое.", Toast.LENGTH_LONG).show()
+                else render()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+        val ok = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (code == REQ_AUDIO) {
+            val uri = pendingSound; pendingSound = null
+            if (ok && uri != null) copySound(uri)
+            else Toast.makeText(this, "Без доступа к музыке это орало не взять.", Toast.LENGTH_LONG).show()
+        } else if (code == REQ_POST && !ok)
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
+    private companion object {
+        const val REQ_POST = 1
+        const val REQ_SOUND = 2
+        const val REQ_AUDIO = 3
+
+        fun hm(min: Int) = String.format(Locale.ROOT, "%02d:%02d", min / 60, min % 60)
+        fun span(ms: Long): String {
+            val m = (ms + 59_999) / 60_000
+            return if (m >= 1440) "${m / 1440} Д ${m % 1440 / 60} Ч" else if (m >= 60) "${m / 60} Ч ${m % 60} МИН" else "$m МИН"
+        }
+    }
+}

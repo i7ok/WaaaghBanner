@@ -16,7 +16,7 @@ import com.waaagh.battery.R
 import com.waaagh.battery.core.DisplayState
 import com.waaagh.battery.core.Mode
 import com.waaagh.battery.core.ShakePattern
-import com.waaagh.battery.ui.TestActivity
+import com.waaagh.battery.alarm.MainActivity
 
 /**
  * Builds RemoteViews of the home-screen widget for the current state.
@@ -78,7 +78,7 @@ object WidgetUpdater {
         // display's density, which may differ from ours (cover screen is 160 dpi).
         rv.setViewPadding(R.id.base, margin, 0, margin, 0)
         if (s.mode == Mode.BATTERY || method == ShakeMethod.MANUAL) rv.setViewPadding(R.id.letters, margin, 0, margin, 0)
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, TestActivity::class.java),
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         rv.setOnClickPendingIntent(R.id.root, open)
         return rv

@@ -1,0 +1,37 @@
+package com.waaagh.battery.alarm;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.util.Log;
+import java.util.List;
+
+public class AlarmReceiver extends BroadcastReceiver {
+    @Override public void onReceive(Context c, Intent i) {
+        String action = String.valueOf(i.getAction());
+        Log.i("WAAAGH", "receive " + action + " id=" + i.getIntExtra("id", 0));
+        switch (action) {
+            case "FIRE": case "SNOOZED": fire(c, i.getIntExtra("id", 0), action.equals("SNOOZED")); break;
+            case "SLEEP_TICK": Sleep.sync(c); break;
+            case "SLEEP_STOP": Sleep.stopNow(c); break;
+            default: Scheduler.sync(c); Sleep.sync(c); // boot, update, clock or time zone change
+        }
+    }
+
+    private void fire(Context c, int id, boolean snoozed) {
+        List<Alarm> list = Store.load(c);
+        Alarm a = Store.find(list, id);
+        if (a == null || (snoozed ? a.snoozeAt == 0 : !a.enabled)) return;
+        // ring first, bookkeeping second
+        c.startForegroundService(new Intent(c, RingService.class).setAction("RING").putExtra("id", id));
+        if (snoozed) a.snoozeAt = 0;
+        else {
+            a.autoSnoozes = 0;
+            a.snoozeAt = 0;
+            if (a.days == 0) { a.enabled = false; a.at = 0; }
+            else a.at = Alarm.next(a.hour, a.minute, a.days, System.currentTimeMillis());
+        }
+        Store.save(c, list);
+        Scheduler.sync(c);
+    }
+}
