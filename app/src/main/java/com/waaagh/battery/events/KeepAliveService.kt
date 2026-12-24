@@ -4,18 +4,22 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import com.waaagh.battery.BannerController
 import com.waaagh.battery.R
+import com.waaagh.battery.cover.CoverOverlayService
 
 /**
  * Keeps the process (and so the dynamic battery receiver and the call callback)
- * alive while no notification access keeps it bound. Without POST_NOTIFICATIONS
- * its notification is not shown in the shade.
+ * alive when the cover service is off. The system insists on a notification for
+ * it, so while the cover service is on (the system keeps that one bound, and the
+ * process with it) this one does not run and the shade stays clean.
  */
 class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -52,9 +56,19 @@ class KeepAliveService : Service() {
             if (on) tryStart(ctx) else ctx.stopService(Intent(ctx, KeepAliveService::class.java))
         }
 
+        /** Asks the settings, not the service: at process start it is not connected yet. */
+        private fun coverServiceOn(ctx: Context): Boolean {
+            val me = ComponentName(ctx, CoverOverlayService::class.java)
+            return Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == me }
+        }
+
+        /** The cover service is connected and keeps the process alive by itself. */
+        fun notNeeded(ctx: Context) { ctx.stopService(Intent(ctx, KeepAliveService::class.java)) }
+
         /** Background starts can be refused by the OS; that's fine, we retry later. */
         fun tryStart(ctx: Context) {
-            if (!enabled(ctx)) return
+            if (!enabled(ctx) || coverServiceOn(ctx)) return
             try {
                 ctx.startForegroundService(Intent(ctx, KeepAliveService::class.java))
             } catch (e: Exception) {

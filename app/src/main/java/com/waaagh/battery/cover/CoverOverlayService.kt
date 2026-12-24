@@ -19,6 +19,7 @@ import com.waaagh.battery.alarm.RingActivity
 import com.waaagh.battery.alarm.RingService
 import com.waaagh.battery.core.DisplayState
 import com.waaagh.battery.core.Mode
+import com.waaagh.battery.events.KeepAliveService
 
 /**
  * Shows [CoverActivity] on the cover display when the cover lights up and when
@@ -71,6 +72,7 @@ class CoverOverlayService : AccessibilityService() {
         innerWasOn = innerState() == Display.STATE_ON
         lastEffect = BannerController.state.effectId
         BannerController.addListener(stateListener)
+        KeepAliveService.notNeeded(this)
         status = "готова"
     }
 
@@ -82,6 +84,7 @@ class CoverOverlayService : AccessibilityService() {
         main.removeCallbacksAndMessages(null)
         BannerController.removeListener(stateListener)
         if (::dm.isInitialized) dm.unregisterDisplayListener(displayListener)
+        KeepAliveService.tryStart(this)              // switched off: the other service takes over
         super.onDestroy()
     }
 
