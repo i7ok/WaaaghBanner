@@ -19,6 +19,8 @@
 
 Графика экранов: `source/ui/*.png` → `python3 tools/make_ui_assets.py` → `res/drawable-nodpi/ui_*.webp` (вырезает чёрный фон, режет иконки и переключатель).
 
+Иконка приложения и значок в верхней панели: `source/ork_mask.png` → `/usr/bin/python3 tools/make_icons.py` (нужны numpy, scipy, Pillow). Размер орка на иконке — `SIZE, DOWN` в начале скрипта.
+
 ## Что внутри
 
 | Часть | Файлы |

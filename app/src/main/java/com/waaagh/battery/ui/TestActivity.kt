@@ -226,7 +226,7 @@ class TestActivity : Activity() {
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(WaaaghNotificationListener.TEST_CHANNEL,
-            "Тестовые уведомления", NotificationManager.IMPORTANCE_DEFAULT))
+            "Тестовые уведомления", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) })
         if (!update) testNotifCount++
         val n = Notification.Builder(this, WaaaghNotificationListener.TEST_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_waaagh)

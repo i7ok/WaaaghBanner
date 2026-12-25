@@ -17,17 +17,27 @@ final class Notes {
 
     static String time(long t) { return new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(t)); }
 
+    /** The first versions of these channels put a number on the app icon, and an existing channel cannot be told not to. */
+    private static final String[] OLD = {"ring", "ring_cover", "sleep", "missed", "waaagh_test"};
+
+    private static NotificationChannel channel(String id, String name, int importance) {
+        NotificationChannel ch = new NotificationChannel(id, name, importance);
+        ch.setShowBadge(false);                          // no numbers or dots over the app icon
+        return ch;
+    }
+
     private static NotificationManager nm(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel ring = new NotificationChannel("ring", "Будила орёт (звонок будильника)", NotificationManager.IMPORTANCE_HIGH);
+        for (String id : OLD) nm.deleteNotificationChannel(id);
+        NotificationChannel ring = channel("ring2", "Будила орёт (звонок будильника)", NotificationManager.IMPORTANCE_HIGH);
         ring.setSound(null, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()); // the service plays the sound
         ring.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(ring);
-        NotificationChannel quiet = new NotificationChannel("ring_cover", "Будила на внешнем экране", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel quiet = channel("ring_cover2", "Будила на внешнем экране", NotificationManager.IMPORTANCE_LOW);
         quiet.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(quiet);
-        nm.createNotificationChannel(new NotificationChannel("sleep", "Дрых (режим сна)", NotificationManager.IMPORTANCE_LOW));
-        nm.createNotificationChannel(new NotificationChannel("missed", "Проспанные будилы", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.createNotificationChannel(channel("sleep2", "Дрых (режим сна)", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(channel("missed2", "Проспанные будилы", NotificationManager.IMPORTANCE_DEFAULT));
         return nm;
     }
 
@@ -44,7 +54,7 @@ final class Notes {
         nm(c);
         PendingIntent full = PendingIntent.getActivity(c, 1,
             new Intent(c, RingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(c, loud ? "ring" : "ring_cover").setSmallIcon(R.drawable.ic_stat_waaagh)
+        Notification.Builder b = new Notification.Builder(c, loud ? "ring2" : "ring_cover2").setSmallIcon(R.drawable.ic_stat_waaagh)
             .setContentTitle(a.label.isEmpty() ? "ПАДЪЁМ! ВАААГХ!" : a.label)
             .setContentText(time(System.currentTimeMillis()))
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -58,7 +68,7 @@ final class Notes {
     static void sleep(Context c, long until) {
         PendingIntent stop = PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class).setAction("SLEEP_STOP"), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        nm(c).notify(SLEEP, new Notification.Builder(c, "sleep").setSmallIcon(R.drawable.ic_stat_waaagh)
+        nm(c).notify(SLEEP, new Notification.Builder(c, "sleep2").setSmallIcon(R.drawable.ic_stat_waaagh)
             .setContentTitle("Дрыхнем до " + time(until)).setContentText("Гроты молчат, орут тока будилы")
             .setOngoing(true).setContentIntent(open)
             .addAction(new Notification.Action.Builder(null, "Харэ дрыхнуть", stop).build()).build());
@@ -67,7 +77,7 @@ final class Notes {
     static void cancelSleep(Context c) { nm(c).cancel(SLEEP); }
 
     static void missed(Context c, Alarm a) {
-        nm(c).notify(100_000 + a.id, new Notification.Builder(c, "missed").setSmallIcon(R.drawable.ic_stat_waaagh)
+        nm(c).notify(100_000 + a.id, new Notification.Builder(c, "missed2").setSmallIcon(R.drawable.ic_stat_waaagh)
             .setContentTitle("Проспали будилу " + String.format(Locale.ROOT, "%02d:%02d", a.hour, a.minute))
             .setContentText(a.label).setAutoCancel(true).build());
     }

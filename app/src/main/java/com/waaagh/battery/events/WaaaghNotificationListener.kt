@@ -56,7 +56,7 @@ class WaaaghNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "WAAAGH"
-        const val TEST_CHANNEL = "waaagh_test"
+        const val TEST_CHANNEL = "waaagh_test2"
         val DIALERS = setOf(
             "com.samsung.android.incallui", "com.samsung.android.dialer", "com.android.server.telecom",
             "com.android.dialer", "com.google.android.dialer", "com.android.phone",
