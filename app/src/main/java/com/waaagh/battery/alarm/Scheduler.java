@@ -15,6 +15,11 @@ final class Scheduler {
         return PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** 0 = nothing planned (only for the alarm of the sleep mode). */
+    static long next(Context c, Alarm a, long now) {
+        return a.id == Alarm.WAKE ? Sleep.nextWake(c, now) : Alarm.next(a.hour, a.minute, a.days, now);
+    }
+
     /** Re-registers every alarm with the system. Safe to call at any time. */
     static void sync(Context c) {
         long now = System.currentTimeMillis();
@@ -31,7 +36,7 @@ final class Scheduler {
                     Notes.missed(c, a);
                 } else {
                     if (past) Notes.missed(c, a);
-                    a.at = Alarm.next(a.hour, a.minute, a.days, now);
+                    a.at = next(c, a, now);
                 }
             } else a.at = 0;
             if (a.snoozeAt > 0 && now - a.snoozeAt >= GRACE) { a.snoozeAt = 0; Notes.missed(c, a); }

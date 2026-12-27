@@ -122,7 +122,7 @@ class MainActivity : Activity() {
     }
 
     private fun alarms() {
-        val list = Store.load(this)                      // the soonest first
+        val list = Store.load(this).filter { it.id != Alarm.WAKE }  // the soonest first; that one lives on the sleep tab
         val next = list.firstOrNull()?.nextRing() ?: Long.MAX_VALUE
         title.text = if (next != Long.MAX_VALUE) "ДО ПАДЪЁМА " + span(next - System.currentTimeMillis()) else "ТИШИНА! БУДИЛ НЕТ!"
         for (a in list.asReversed()) alarmCard(a)        // so the soonest is under the thumb
@@ -135,6 +135,11 @@ class MainActivity : Activity() {
         title.text = if (active) "ДРЫХНЕМ ДО " + Notes.time(Sleep.until(this)) else "БОЙЗЫ НЕ СПЯТ!"
         val start = Sleep.start(this); val end = Sleep.end(this)
         val c = Ork.card(this)
+        c.addView(switchRow("ПА БУДИЛЕ", Sleep.wakeOn(this)) { on ->        // rings when sleep mode ends
+            prefs.edit().putBoolean("sleepAlarm", on).commit()
+            Sleep.sync(this)
+        })
+        c.addView(View(this).apply { setBackgroundColor(Look.CARD.edge) }, Ork.lp(this, top = 8).apply { height = Ork.dp(this@MainActivity, 1); bottomMargin = Ork.dp(this@MainActivity, 8) })
         c.addView(switchRow("ПА РАСПИСАНИЮ", Sleep.enabled(this)) { on ->
             prefs.edit().putBoolean("sleepOn", on).putLong("skipUntil", 0).commit()
             Sleep.sync(this); render()
@@ -145,6 +150,10 @@ class MainActivity : Activity() {
             addView(Ork.key(context, "ДО " + hm(end)) { timeSheet(context, end, emptyList(), null) { setSleep("sleepEnd", it) } }, Ork.lp(context, 0, 1f, left = 8))
         }, Ork.lp(this, top = 12))
         c.addView(Ork.days(this, Sleep.days(this)) { setSleep("sleepDays", it) }, Ork.lp(this, top = 10))
+        val callers = Sleep.callers(this)                // the list itself lives in the phone's settings
+        c.addView(Ork.key(this, "КТО ДАЗВОНИЦА" + when (callers) { -1 -> ""; 0 -> ": НИКТО"; else -> ": $callers" }) {
+            startActivity(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS))
+        }, Ork.lp(this, top = 10))
         root.addView(c, Ork.lp(this, top = 12))
         permissions()
         if (!getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)

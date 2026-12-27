@@ -7,6 +7,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Alarm {
+    static final int WAKE = 1_000_000;   // id of the alarm at the end of sleep mode; its time belongs to Sleep
     static final String[] DAYS = {"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"};
 
     int id, hour = 7, minute = 0;
@@ -49,6 +50,11 @@ final class Alarm {
             if (dayOk && t.toInstant().toEpochMilli() > after) return t.toInstant().toEpochMilli();
         }
         throw new IllegalStateException("No next time");
+    }
+
+    /** Days on which a night ends, given the days on which it starts (minutes of the day; `end` <= `start` = next morning). */
+    static int wakeDays(int nights, int start, int end) {
+        return end > start ? nights : (nights << 1 | nights >> 6) & 127;
     }
 
     static String daysText(int days) {

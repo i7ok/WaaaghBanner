@@ -22,6 +22,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         List<Alarm> list = Store.load(c);
         Alarm a = Store.find(list, id);
         if (a == null || (snoozed ? a.snoozeAt == 0 : !a.enabled)) return;
+        // The end of sleep mode comes at the same second and re-books a due alarm: the second copy must not ring again.
+        if (!snoozed && a.at > System.currentTimeMillis() + 5_000) return;
         // ring first, bookkeeping second
         c.startForegroundService(new Intent(c, RingService.class).setAction("RING").putExtra("id", id));
         if (snoozed) a.snoozeAt = 0;
@@ -29,7 +31,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             a.autoSnoozes = 0;
             a.snoozeAt = 0;
             if (a.days == 0) { a.enabled = false; a.at = 0; }
-            else a.at = Alarm.next(a.hour, a.minute, a.days, System.currentTimeMillis());
+            else a.at = Scheduler.next(c, a, System.currentTimeMillis());
         }
         Store.save(c, list);
         Scheduler.sync(c);
