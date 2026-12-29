@@ -15,8 +15,9 @@ final class Scheduler {
         return PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** 0 = nothing planned (only for the alarm of the sleep mode). */
+    /** 0 = nothing planned (only for the alarm of the sleep mode). A countdown keeps its moment. */
     static long next(Context c, Alarm a, long now) {
+        if (a.id == Alarm.TIMER) return a.at;
         return a.id == Alarm.WAKE ? Sleep.nextWake(c, now) : Alarm.next(a.hour, a.minute, a.days, now);
     }
 

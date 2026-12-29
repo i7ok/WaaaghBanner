@@ -14,7 +14,10 @@ public class AlarmReceiver extends BroadcastReceiver {
             case "FIRE": case "SNOOZED": fire(c, i.getIntExtra("id", 0), action.equals("SNOOZED")); break;
             case "SLEEP_TICK": Sleep.sync(c); break;
             case "SLEEP_STOP": Sleep.stopNow(c); break;
-            default: Scheduler.sync(c); Sleep.sync(c); // boot, update, clock or time zone change
+            case "TIMER_PAUSE": Timer.pause(c); break;
+            case "TIMER_RESUME": Timer.resume(c); break;
+            case "TIMER_STOP": Timer.stop(c); break;
+            default: Scheduler.sync(c); Sleep.sync(c); Timer.note(c); // boot, update, clock or time zone change
         }
     }
 
@@ -25,7 +28,10 @@ public class AlarmReceiver extends BroadcastReceiver {
         // The end of sleep mode comes at the same second and re-books a due alarm: the second copy must not ring again.
         if (!snoozed && a.at > System.currentTimeMillis() + 5_000) return;
         // ring first, bookkeeping second
-        c.startForegroundService(new Intent(c, RingService.class).setAction("RING").putExtra("id", id));
+        boolean busy = id == Alarm.TIMER && RingService.isRinging() && RingService.ringingId != id;
+        if (id == Alarm.TIMER) Timer.fired(c, a.at);
+        if (busy) Log.i("WAAAGH", "already ringing");                   // a countdown must not take the place of a ringing alarm
+        else c.startForegroundService(new Intent(c, RingService.class).setAction("RING").putExtra("id", id));
         if (snoozed) a.snoozeAt = 0;
         else {
             a.autoSnoozes = 0;
@@ -35,5 +41,6 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
         Store.save(c, list);
         Scheduler.sync(c);
+        if (busy) Timer.note(c);
     }
 }

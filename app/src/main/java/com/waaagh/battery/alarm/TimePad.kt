@@ -99,6 +99,12 @@ internal class Wheel(c: Context, private val count: Int, start: Int, private val
         return true
     }
 
+    /** Turns to [v] the short way. */
+    fun show(v: Int) {
+        val d = WheelMath.wrap(v - target, count)
+        spinTo(target + if (d > count / 2) d - count else d)
+    }
+
     private fun moveTo(p: Float) {
         if (p.roundToInt() != pos.roundToInt()) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         pos = p

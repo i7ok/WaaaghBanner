@@ -38,13 +38,34 @@ class MainActivity : Activity() {
     private enum class Tab(val title: String, val icon: Int) {
         ALARMS("БУДИЛЫ", R.drawable.ui_icon_alarm),
         SLEEP("ДРЫХ", R.drawable.ui_icon_sleep),
+        TIMER("ТИКАЛКА", R.drawable.ui_icon_timer),
         SETTINGS("НАСТРОЙКИ", R.drawable.ui_icon_settings),
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
-        override fun run() { render(); handler.postDelayed(this, 30_000) }
+        override fun run() {
+            if (tab != Tab.TIMER) render()               // that one has its own clock, and its wheels may be turning
+            handler.postDelayed(this, 30_000)
+        }
     }
+    private val countdown = object : Runnable {
+        override fun run() {
+            if (tab != Tab.TIMER) return
+            val end = Timer.end(this@MainActivity)
+            val over = Timer.over(this@MainActivity)
+            if (end != shownEnd || over != shownOver || Timer.paused(this@MainActivity) != shownPaused) { render(); return }   // changed from the shade, or rang
+            if (end == 0L && over == 0L) { handler.postDelayed(this, 500); return }
+            val left = maxOf(end, over) - System.currentTimeMillis()
+            digits?.text = Timer.text(left)
+            handler.postDelayed(this, Timer.tick(left))      // exactly when the next second begins
+        }
+    }
+    private var digits: TextView? = null
+    private var shownEnd = 0L
+    private var shownPaused = 0L
+    private var shownOver = 0L
+    private var wheels: List<Wheel>? = null              // hours, minutes, seconds
     private val bannerListener: (DisplayState) -> Unit = { s ->
         banner.show(BannerController.renderer.base, BannerController.renderer.renderLetters(s.spec), s)
     }
@@ -77,7 +98,16 @@ class MainActivity : Activity() {
         tabs = Ork.row(this).apply { setPadding(p, Ork.dp(context, 8), p, Ork.dp(context, 8)) }
         all.addView(tabs)
         setContentView(all)
+        if (b == null) openTab(intent)
     }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        openTab(i)
+    }
+
+    /** The countdown in the shade leads to its own tab. */
+    private fun openTab(i: Intent) { if (i.getBooleanExtra("timer", false)) tab = Tab.TIMER }
 
     override fun onResume() {
         super.onResume()
@@ -85,12 +115,14 @@ class MainActivity : Activity() {
         Sleep.sync(this)
         if (Sleep.active(this)) Sleep.dndOn(this)       // access may have just been granted
         BannerController.addListener(bannerListener)
-        tick.run()
+        render()
+        handler.postDelayed(tick, 30_000)
         toBottom()
     }
 
     override fun onPause() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(countdown)
         BannerController.removeListener(bannerListener)
         super.onPause()
     }
@@ -102,7 +134,7 @@ class MainActivity : Activity() {
         root.removeAllViews(); bottom.removeAllViews(); tabs.removeAllViews()
         for (t in Tab.entries) {
             val here = t == tab
-            tabs.addView(Ork.key(this, t.title, if (here) Look.GREEN else Look.IRON, 13.5f) { tab = t; render(); toBottom() }.apply {
+            tabs.addView(Ork.key(this, t.title, if (here) Look.GREEN else Look.IRON, 12.5f) { tab = t; render(); toBottom() }.apply {
                 isSelected = here
                 setPadding(0, Ork.dp(context, 8), 0, Ork.dp(context, 8))
                 val icon = context.getDrawable(t.icon)!!.mutate()
@@ -117,12 +149,13 @@ class MainActivity : Activity() {
         when (tab) {
             Tab.ALARMS -> alarms()
             Tab.SLEEP -> sleep()
+            Tab.TIMER -> timer()
             Tab.SETTINGS -> settings()
         }
     }
 
     private fun alarms() {
-        val list = Store.load(this).filter { it.id != Alarm.WAKE }  // the soonest first; that one lives on the sleep tab
+        val list = Store.load(this).filter { it.id < Alarm.WAKE }   // the soonest first; the others live on their own tabs
         val next = list.firstOrNull()?.nextRing() ?: Long.MAX_VALUE
         title.text = if (next != Long.MAX_VALUE) "ДО ПАДЪЁМА " + span(next - System.currentTimeMillis()) else "ТИШИНА! БУДИЛ НЕТ!"
         for (a in list.asReversed()) alarmCard(a)        // so the soonest is under the thumb
@@ -162,6 +195,73 @@ class MainActivity : Activity() {
             if (active) Sleep.stopNow(this) else Sleep.startNow(this)
             render()
         }, Ork.lp(this, top = 12))
+    }
+
+    private fun timer() {
+        val end = Timer.end(this); val paused = Timer.paused(this)
+        val over = Timer.over(this)
+        shownEnd = end; shownPaused = paused; shownOver = over
+        val c = Ork.card(this)
+        if (end == 0L && paused == 0L && over == 0L) {
+            title.text = "КАДА РВАНЁТ?"
+            digits = null
+            val last = Timer.length(this)
+            val set = wheels?.map { it.value } ?: listOf(last / 3600, last / 60 % 60, last % 60)
+            val w = listOf(Wheel(this, 24, set[0], "Часы"), Wheel(this, 60, set[1], "Минуты"), Wheel(this, 60, set[2], "Секунды"))
+            wheels = w
+            val gap = Ork.dp(this, 12)                   // the same for ":" and for the space between the names
+            c.addView(Ork.row(this).apply {
+                listOf("ЧАСЫ", "МИНУТЫ", "СЕКУНДЫ").forEachIndexed { i, s ->
+                    if (i > 0) addView(View(context), LinearLayout.LayoutParams(gap, 1))
+                    addView(Ork.shout(context, s, 14f, Ork.DIM).apply { gravity = Gravity.CENTER }, Ork.lp(context, 0, 1f))
+                }
+            }, Ork.lp(this).apply { bottomMargin = Ork.dp(this@MainActivity, 8) })
+            c.addView(Ork.row(this).apply {
+                w.forEachIndexed { i, v ->
+                    if (i > 0) addView(Ork.shout(context, ":", 40f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(gap, -2))
+                    addView(v, Ork.lp(context, 0, 1f))
+                }
+            })
+            c.addView(Ork.row(this).apply {
+                listOf(1, 3, 5, 10, 30).forEachIndexed { i, m ->
+                    addView(Ork.key(context, "$m") { w[0].show(0); w[1].show(m); w[2].show(0) }.apply {
+                        contentDescription = "$m мин"
+                    }, Ork.lp(context, 0, 1f, left = if (i == 0) 0 else 6))
+                }
+            }, Ork.lp(this, top = 12))
+            c.addView(Ork.note(this, "Минуты па-быстрому").apply { gravity = Gravity.CENTER }, Ork.lp(this, top = 6))
+            bottom.addView(Ork.button(this, "ТИКАЙ!", Ork.RED) {
+                val s = w[0].value * 3600 + w[1].value * 60 + w[2].value
+                if (s == 0) Toast.makeText(this, "Накрути время, босс!", Toast.LENGTH_SHORT).show()
+                else { Timer.start(this, s); wheels = null; render() }
+            }, Ork.lp(this, top = 12))
+        } else if (over > 0) {                           // went off, nobody has stopped it: counts on below zero
+            title.text = "РВАНУЛО!"
+            digits = Ork.shout(this, Timer.text(over - System.currentTimeMillis()), 72f, Ork.YELLOW).apply {
+                gravity = Gravity.CENTER; maxLines = 1; fontFeatureSettings = "tnum"
+            }
+            c.addView(digits, Ork.lp(this, top = 12))
+            c.addView(Ork.note(this, "Рвануло в " + Notes.time(over)).apply { gravity = Gravity.CENTER }, Ork.lp(this, top = 6))
+            bottom.addView(Ork.button(this, "ЗАТКНИСЬ!", Ork.RED) { Timer.stop(this); render() }, Ork.lp(this, top = 12))
+        } else {
+            title.text = if (end > 0) "ТИКАЕТ! ЩАС РВАНЁТ!" else "ТИКАЛКА ЖДЁТ!"
+            val left = if (end > 0) end - System.currentTimeMillis() else paused
+            digits = Ork.shout(this, Timer.text(left), 72f, if (end > 0) Ork.BONE else Ork.DIM).apply {
+                gravity = Gravity.CENTER; maxLines = 1; fontFeatureSettings = "tnum"
+            }
+            c.addView(digits, Ork.lp(this, top = 12))
+            c.addView(Ork.note(this, if (end > 0) "Рванёт в " + Notes.time(end) else "На паузе").apply { gravity = Gravity.CENTER }, Ork.lp(this, top = 6))
+            c.addView(Ork.row(this).apply {
+                addView(Ork.key(context, "+1 МИНУТА") { Timer.addMinute(context); render() }, Ork.lp(context, 0, 1f))
+                addView(if (end > 0) Ork.key(context, "ПАГОДИ") { Timer.pause(context); render() }
+                    else Ork.key(context, "ДАЛЬШЕ", Look.GREEN) { Timer.resume(context); render() }, Ork.lp(context, 0, 1f, left = 8))
+            }, Ork.lp(this, top = 20))
+            bottom.addView(Ork.button(this, "СЛОМАТЬ ТИКАЛКУ!", Ork.RED) { Timer.stop(this); render() }, Ork.lp(this, top = 12))
+        }
+        root.addView(c, Ork.lp(this, top = 12))
+        permissions()
+        handler.removeCallbacks(countdown)
+        handler.post(countdown)
     }
 
     private fun settings() {

@@ -59,6 +59,7 @@ public class RingService extends Service {
         if (!known) { finish(); return; }
         silence();
         ringingId = id;
+        Timer.note(this);
         Log.i("WAAAGH", "ringing " + id);
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WAAAGH:ring");
         wake.acquire((RING_MIN + 1) * 60_000L);
@@ -137,6 +138,7 @@ public class RingService extends Service {
     }
 
     private void snooze(boolean auto) {
+        if (ringingId == Alarm.TIMER) { finish(); return; }      // only the noise ends, the count goes on in the shade
         List<Alarm> list = Store.load(this);
         Alarm a = Store.find(list, ringingId);
         if (a != null) {
@@ -150,6 +152,7 @@ public class RingService extends Service {
     }
 
     private void dismiss() {
+        if (ringingId == Alarm.TIMER) { Timer.clear(this); finish(); return; }
         List<Alarm> list = Store.load(this);
         Alarm a = Store.find(list, ringingId);
         if (a != null) { a.autoSnoozes = 0; a.snoozeAt = 0; Store.save(this, list); Scheduler.sync(this); }
@@ -162,6 +165,7 @@ public class RingService extends Service {
         stopForeground(STOP_FOREGROUND_REMOVE);
         getSystemService(NotificationManager.class).cancel(Notes.RING);
         getSystemService(NotificationManager.class).cancel(Notes.RING_QUIET);
+        Timer.note(this);
         stopSelf();
         for (Runnable r : onStop) r.run();
     }

@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Display
@@ -15,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextClock
 import com.waaagh.battery.R
+import com.waaagh.battery.cover.CoverOverlayService
 
 /** The ringing alarm. Must not touch BannerController: it can run before the first unlock. */
 open class RingActivity : Activity() {
@@ -32,14 +34,42 @@ open class RingActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (!RingService.isRinging()) { finishAndRemoveTask(); return }
+        draw()
+    }
+
+    /** Another alarm took over while this window was open. */
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        if (RingService.isRinging()) draw()
+    }
+
+    private fun draw() {
         setContentView(content(Store.find(Store.load(this), RingService.ringingId)?.label.orEmpty()))
     }
 
+    private val timer get() = RingService.ringingId == Alarm.TIMER
     protected fun snooze() = Ork.button(this, "ЕЩЁ ${RingService.SNOOZE_MIN} МИНУТ, БОСС", Ork.IRON, 23f) { RingService.send(this, "SNOOZE") }
-    protected fun stop() = Ork.button(this, "ЗАТКНИСЬ, ВСТАЛ!", Ork.RED, 23f) { RingService.send(this, "DISMISS") }
+    protected fun stop() = Ork.button(this, if (timer) "ЗАТКНИСЬ!" else "ЗАТКНИСЬ, ВСТАЛ!", Ork.RED, 23f) { RingService.send(this, "DISMISS") }
     protected fun clock(sp: Float) = TextClock(this).apply {
         format24Hour = "HH:mm"; format12Hour = "HH:mm"
         textSize = sp; setTextColor(Ork.BONE); typeface = Ork.FONT; gravity = Gravity.CENTER
+    }
+
+    /** The countdown goes on below zero until somebody stops it. */
+    private fun overtime(sp: Float) = Ork.shout(this, "", sp).apply {
+        gravity = Gravity.CENTER; maxLines = 1; fontFeatureSettings = "tnum"
+        val end = Timer.over(context)
+        val step = object : Runnable {
+            override fun run() {
+                val left = end - System.currentTimeMillis()
+                text = Timer.text(left)
+                postDelayed(this, Timer.tick(left))
+            }
+        }
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = step.run()
+            override fun onViewDetachedFromWindow(v: View) { removeCallbacks(step) }
+        })
     }
 
     /** Grows and shrinks for as long as the alarm rings. */
@@ -61,10 +91,10 @@ open class RingActivity : Activity() {
         }
         addView(banner, Ork.lp(context))
         pulse(banner)
-        addView(clock(92f), Ork.lp(context, top = 12))
+        addView(if (timer) overtime(92f) else clock(92f), Ork.lp(context, top = 12))
         addView(Ork.shout(context, label.ifEmpty { SHOUTS.random() }, 24f, Ork.YELLOW).apply { gravity = Gravity.CENTER }, Ork.lp(context, top = 8))
-        addView(snooze().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = 36))
-        addView(stop().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = 14))
+        if (!timer) addView(snooze().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = 36))
+        addView(stop().apply { minHeight = Ork.dp(context, 96) }, Ork.lp(context, top = if (timer) 36 else 14))
     }
 
     override fun onDestroy() {
@@ -96,6 +126,7 @@ class CoverRingActivity : RingActivity() {
         super.onStart()
         if (display?.displayId == Display.DEFAULT_DISPLAY) { finishAndRemoveTask(); return }
         visible = RingService.isRinging()
+        if (visible) shown = true
         window.decorView.windowInsetsController?.hide(WindowInsets.Type.systemBars())
         shownAt = SystemClock.uptimeMillis()
     }
@@ -104,6 +135,7 @@ class CoverRingActivity : RingActivity() {
         visible = false
         super.onStop()
         if (!isFinishing) finishAndRemoveTask()      // the service brings it back when the cover lights up
+        CoverOverlayService.ringCovered()            // or at once, if another app (the camera) got in front
     }
 
     override fun content(label: String): View = FrameLayout(this).apply {
@@ -120,5 +152,7 @@ class CoverRingActivity : RingActivity() {
     companion object {
         @Volatile var visible = false
             private set
+        /** Has it been on the cover since this was last set to false? */
+        @Volatile var shown = false
     }
 }

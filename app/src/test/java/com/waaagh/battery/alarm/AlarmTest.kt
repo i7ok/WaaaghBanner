@@ -28,6 +28,26 @@ class AlarmTest {
         assertEquals(at("2026-12-31T07:00:00"), Alarm.next(7, 0, 8, thursday))     // this Thursday has passed
     }
 
+    @Test fun countdownText() {
+        assertEquals("5:00", Timer.text(300_000))
+        assertEquals("5:00", Timer.text(299_001))
+        assertEquals("4:59", Timer.text(299_000))
+        assertEquals("0:01", Timer.text(1))
+        assertEquals("0:00", Timer.text(0))
+        assertEquals("0:00", Timer.text(-999))
+        assertEquals("-0:01", Timer.text(-1_000))
+        assertEquals("-0:05", Timer.text(-5_999))
+        assertEquals("-1:00:00", Timer.text(-3_600_000))
+        for (left in -5_000L..5_000L) {              // the text changes exactly when tick() says, not earlier
+            val t = Timer.tick(left)
+            assertEquals(Timer.text(left), Timer.text(left - t + 1))
+            assert(Timer.text(left) != Timer.text(left - t))
+        }
+        assertEquals("59:59", Timer.text(3_599_000))
+        assertEquals("1:00:00", Timer.text(3_600_000))
+        assertEquals("23:59:59", Timer.text(86_399_000))
+    }
+
     @Test fun sleepAlarmRingsOnTheDayTheNightEnds() {
         val h = 60
         assertEquals(127, Alarm.wakeDays(127, 23 * h, 10 * h))

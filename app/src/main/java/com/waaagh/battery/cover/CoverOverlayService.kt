@@ -8,6 +8,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -38,6 +39,7 @@ class CoverOverlayService : AccessibilityService() {
     private var coverWasOn = false
     private var innerWasOn = false
     private var lastEffect = -1
+    private var returns = 0                              // how many more times one alarm may come back to the front
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
@@ -171,9 +173,20 @@ class CoverOverlayService : AccessibilityService() {
             val s = instance ?: return fallback.run()
             s.askFolded { folded ->
                 if (!folded) return@askFolded fallback.run()
+                CoverRingActivity.shown = CoverRingActivity.visible
+                s.returns = 3
                 s.showRing()
-                s.main.postDelayed({ if (!CoverRingActivity.visible) fallback.run() }, 1500)
+                s.main.postDelayed({ if (!CoverRingActivity.shown) fallback.run() }, 1500)
             }
+        }
+
+        /** The pulsing banner has left the cover. If the alarm still rings on the lit cover, puts it back, but never over a call. */
+        fun ringCovered() {
+            val s = instance ?: return
+            s.main.postDelayed({
+                val call = s.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+                if (RingService.isRinging() && !CoverRingActivity.visible && s.coverLit() && !call && s.returns-- > 0) s.showRing()
+            }, 700)
         }
 
         val running: Boolean get() = instance != null

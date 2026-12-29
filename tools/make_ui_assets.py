@@ -65,6 +65,26 @@ for name, icon in zip(("alarm", "sleep", "settings"), parts(cut(Image.open(SRC +
     square.paste(icon, ((side - icon.width) // 2, (side - icon.height) // 2))
     save(square, f"ui_icon_{name}", 144)
 
+# the countdown: the same clock without bells and feet, a quarter of its face painted red
+clock = Image.open(SRC + "icons.png").convert("RGB").crop((60, 270, 460, 750))
+cx, cy, r = 197.5, 283, 181                                      # centre and radius of the rim inside this crop
+face = Image.new("L", clock.size, 0)
+d = ImageDraw.Draw(face)
+d.pieslice((cx - 133, cy - 133, cx + 133, cy + 133), -90, 0, fill=255)
+red = ImageChops.multiply(clock, Image.new("RGB", clock.size, (214, 44, 26)))
+clock.paste(red, (0, 0), face.filter(ImageFilter.GaussianBlur(1)))
+shape = Image.new("L", clock.size, 0)
+d = ImageDraw.Draw(shape)
+d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+d.rectangle((168, 50, 230, 110), fill=255)                       # the button on top
+clock = clock.convert("RGBA")
+clock.putalpha(ImageChops.darker(shape.filter(ImageFilter.GaussianBlur(1)), cut(clock).getchannel("A")))
+clock = clock.crop(box(clock))
+side = max(clock.size)
+square = Image.new("RGBA", (side, side))
+square.paste(clock, ((side - clock.width) // 2, (side - clock.height) // 2))
+save(square, "ui_icon_timer", 144)
+
 slot, bolt = parts(cut(Image.open(SRC + "switch.png")))
 save(slot, "ui_switch_off", 120)
 save(bolt, "ui_switch_bolt", 120)

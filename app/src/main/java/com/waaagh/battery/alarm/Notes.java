@@ -13,7 +13,7 @@ import java.util.Date;
 import java.util.Locale;
 
 final class Notes {
-    static final int RING = 101, SLEEP = 102, RING_QUIET = 103;
+    static final int RING = 101, SLEEP = 102, RING_QUIET = 103, TIMER = 104;
 
     static String time(long t) { return new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(t)); }
 
@@ -37,6 +37,7 @@ final class Notes {
         quiet.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(quiet);
         nm.createNotificationChannel(channel("sleep2", "Дрых (режим сна)", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(channel("timer", "Тикалка (таймер)", NotificationManager.IMPORTANCE_LOW));
         nm.createNotificationChannel(channel("missed2", "Проспанные будилы", NotificationManager.IMPORTANCE_DEFAULT));
         return nm;
     }
@@ -59,8 +60,10 @@ final class Notes {
             .setContentText(time(System.currentTimeMillis()))
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true).setContentIntent(full)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(service(c, "SNOOZE", "Ещё 10 минут")).addAction(service(c, "DISMISS", "Заткнись, встал!"));
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        if (a.id == Alarm.TIMER) b.setContentText("").setWhen(Timer.over(c)).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .addAction(service(c, "DISMISS", "Заткнись!"));
+        else b.addAction(service(c, "SNOOZE", "Ещё 10 минут")).addAction(service(c, "DISMISS", "Заткнись, встал!"));
         if (loud) b.setFullScreenIntent(full, true);
         return b.build();
     }
@@ -76,9 +79,31 @@ final class Notes {
 
     static void cancelSleep(Context c) { nm(c).cancel(SLEEP); }
 
+    private static Notification.Action timerAction(Context c, String action, String title) {
+        PendingIntent p = PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(null, title, p).build();
+    }
+
+    /** The countdown in the shade; all zeros = none. */
+    static void timer(Context c, long end, long paused, long over) {
+        if (end == 0 && paused == 0 && over == 0) { nm(c).cancel(TIMER); return; }
+        PendingIntent open = PendingIntent.getActivity(c, 2, new Intent(c, MainActivity.class).putExtra("timer", true),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = new Notification.Builder(c, "timer").setSmallIcon(R.drawable.ic_stat_waaagh)
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open);
+        if (end > 0) b.setContentTitle("Тикалка тикает").setContentText("Рванёт в " + time(end))
+            .setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .addAction(timerAction(c, "TIMER_PAUSE", "Пагоди"));
+        else if (over > 0) b.setContentTitle("Тикалка рванула!").setContentText("Рвануло в " + time(over))
+            .setWhen(over).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);     // below zero
+        else b.setContentTitle("Тикалка ждёт").setContentText("Осталась " + Timer.text(paused)).setShowWhen(false)
+            .addAction(timerAction(c, "TIMER_RESUME", "Тикай дальше"));
+        nm(c).notify(TIMER, b.addAction(timerAction(c, "TIMER_STOP", over > 0 ? "Заткнись!" : "Сломать")).build());
+    }
+
     static void missed(Context c, Alarm a) {
         nm(c).notify(100_000 + a.id, new Notification.Builder(c, "missed2").setSmallIcon(R.drawable.ic_stat_waaagh)
-            .setContentTitle("Проспали будилу " + String.format(Locale.ROOT, "%02d:%02d", a.hour, a.minute))
-            .setContentText(a.label).setAutoCancel(true).build());
+            .setContentTitle((a.id == Alarm.TIMER ? "Тикалка рванула в " : "Проспали будилу ") + String.format(Locale.ROOT, "%02d:%02d", a.hour, a.minute))
+            .setContentText(a.id == Alarm.TIMER ? "" : a.label).setAutoCancel(true).build());
     }
 }

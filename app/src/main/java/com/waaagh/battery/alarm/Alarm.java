@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 final class Alarm {
     static final int WAKE = 1_000_000;   // id of the alarm at the end of sleep mode; its time belongs to Sleep
+    static final int TIMER = 1_000_001;  // id of the countdown; ids from WAKE up are not shown among the alarms
     static final String[] DAYS = {"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"};
 
     int id, hour = 7, minute = 0;
